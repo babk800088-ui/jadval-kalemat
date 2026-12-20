@@ -1,4 +1,4 @@
-name: Android Release
+name: Android Release for Cafe Bazaar
 on:
   push:
     branches: [ main, master ]
@@ -15,12 +15,60 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Build debug APK, release APK and AAB
-        run: gradle assembleDebug assembleRelease bundleRelease
-      - uses: actions/upload-artifact@v4
+      - name: Decode release keystore when configured
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.JADVAL_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.JADVAL_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.JADVAL_KEY_ALIAS }}
+        run: |
+          set -e
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "${{ secrets.JADVAL_KEY_PASSWORD }}" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/jadval-release.jks"
+            keytool -list -keystore "$RUNNER_TEMP/jadval-release.jks" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS"
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Release keystore secrets are not configured; producing unsigned release files."
+          fi
+      - name: Build APK and AAB
+        env:
+          JADVAL_KEYSTORE_PATH: ${{ runner.temp }}/jadval-release.jks
+          JADVAL_STORE_PASSWORD: ${{ secrets.JADVAL_STORE_PASSWORD }}
+          JADVAL_KEY_ALIAS: ${{ secrets.JADVAL_KEY_ALIAS }}
+          JADVAL_KEY_PASSWORD: ${{ secrets.JADVAL_KEY_PASSWORD }}
+        run: |
+          if [ "${{ steps.signing.outputs.enabled }}" = "true" ]; then
+            gradle assembleDebug assembleRelease bundleRelease
+          else
+            unset JADVAL_KEYSTORE_PATH
+            gradle assembleDebug assembleRelease bundleRelease
+          fi
+      - name: Generate Cafe Bazaar BIN
+        if: steps.signing.outputs.enabled == 'true'
+        env:
+          STORE_PASSWORD: ${{ secrets.JADVAL_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.JADVAL_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.JADVAL_KEY_ALIAS }}
+        run: |
+          set -e
+          curl -fL https://github.com/cafebazaar/bundle-signer/releases/download/v0.1.14/bundlesigner-0.1.14.jar -o "$RUNNER_TEMP/bundlesigner.jar"
+          java -jar "$RUNNER_TEMP/bundlesigner.jar" genbin -v \
+            --bundle app/build/outputs/bundle/release/app-release.aab \
+            --bin app/build/outputs/bundle/release/ \
+            --v2-signing-enabled true \
+            --v3-signing-enabled false \
+            --ks "$RUNNER_TEMP/jadval-release.jks" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass "env:STORE_PASSWORD" \
+            --key-pass "env:KEY_PASSWORD"
+          test -s app/build/outputs/bundle/release/app-release.bin
+      - name: Upload Bazaar files and test APK
+        uses: actions/upload-artifact@v4
         with:
-          name: jadval-kalemat-builds
+          name: jadval-kalemat-v1.0.1
           path: |
             app/build/outputs/apk/debug/*.apk
             app/build/outputs/apk/release/*.apk
             app/build/outputs/bundle/release/*.aab
+            app/build/outputs/bundle/release/*.bin

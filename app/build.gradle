@@ -13,6 +13,25 @@ android {
         versionCode 2
         versionName '1.0.1'
     }
+    signingConfigs {
+        release {
+            def storeFilePath = System.getenv('JADVAL_KEYSTORE_PATH')
+            if (storeFilePath != null) {
+                storeFile file(storeFilePath)
+                storePassword System.getenv('JADVAL_STORE_PASSWORD')
+                keyAlias System.getenv('JADVAL_KEY_ALIAS')
+                keyPassword System.getenv('JADVAL_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            if (System.getenv('JADVAL_KEYSTORE_PATH') != null) {
+                signingConfig signingConfigs.release
+            }
+            minifyEnabled false
+        }
+    }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
